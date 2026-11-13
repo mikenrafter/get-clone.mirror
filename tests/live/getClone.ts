@@ -166,3 +166,23 @@ export async function tabs(session: Session): Promise<Array<{ url: string, cooki
 			.filter((tab) => !tab.url.startsWith(location.origin))
 			.map(({ url, cookieStoreId, discarded, active }) => ({ url, cookieStoreId, discarded, active }))`) as Array<{ url: string, cookieStoreId: string, discarded: boolean, active: boolean }>
 }
+
+/** Which cookie jar a cookie lives in, beyond its container: a partition or a first-party domain. */
+export interface CookieJar {
+	partitionKey?: { topLevelSite: string }
+	firstPartyDomain?: string
+}
+
+/** Sets any cookie through the WebExtension API, as a site would. */
+export async function setCookie(session: Session, storeId: string, url: string, name: string, value: string, jar: CookieJar = {}): Promise<void> {
+	await session.asExtension(`
+		await browser.cookies.set({ url: args[0], name: args[1], value: args[2], storeId: args[3], ...args[4] })
+		return true`, [url, name, value, storeId, jar])
+}
+
+/** A cookie's value in a container (and partition or first-party domain), or null. */
+export async function cookieValue(session: Session, storeId: string, url: string, name: string, jar: CookieJar = {}): Promise<string | null> {
+	return await session.asExtension(`
+		const cookie = await browser.cookies.get({ url: args[0], name: args[1], storeId: args[2], ...args[3] })
+		return cookie?.value ?? null`, [url, name, storeId, jar]) as string | null
+}

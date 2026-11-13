@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { menuItem, selectedTab, type FirefoxSession } from 'firefox-addon-live'
-import { SITE_URL, cookieStoreId, ensureContainer, sessionCookie, signIn, startGetClone, tabs } from './getClone'
+import { SITE_URL, cookieStoreId, cookieValue, ensureContainer, sessionCookie, setCookie, signIn, startGetClone, tabs } from './getClone'
 
 let session: FirefoxSession
 /** userContextIds, for opening tabs. */
@@ -64,6 +64,25 @@ describe('Clone to Container', () => {
 			{ url: SITE_URL, cookieStoreId: work, discarded: false, active: true },
 		])
 		expect(await greeting()).toBe('Signed in as alice')
+	})
+
+	// The clone carries this site's session and nothing else from the container:
+	// another site's login stays behind, and so do cookies other sites' pages
+	// set in their own partitions. Cookies third-party frames set while on this
+	// site (its partition) belong to its session and go along.
+	it("copies the site's own and partitioned cookies, and no other site's", async () => {
+		await signIn(session, personal)
+		await setCookie(session, personal, 'http://other.example/', 'other', 'carol')
+		await setCookie(session, personal, 'http://widget.example/', 'embed', 'on-mail', { partitionKey: { topLevelSite: 'http://mail.example' } })
+		await setCookie(session, personal, 'http://widget.example/', 'embed', 'on-other', { partitionKey: { topLevelSite: 'http://other.example' } })
+		await session.openTab(SITE_URL, personalId)
+
+		await tabMenu('Clone to Container', 'Work')
+
+		await expect.poll(() => sessionCookie(session, work)).toBe('alice')
+		expect(await cookieValue(session, work, 'http://widget.example/', 'embed', { partitionKey: { topLevelSite: 'http://mail.example' } })).toBe('on-mail')
+		expect(await cookieValue(session, work, 'http://widget.example/', 'embed', { partitionKey: { topLevelSite: 'http://other.example' } })).toBeNull()
+		expect(await cookieValue(session, work, 'http://other.example/', 'other')).toBeNull()
 	})
 
 	it('lists every container, with the current one disabled', async () => {

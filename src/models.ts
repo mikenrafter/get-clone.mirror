@@ -108,6 +108,14 @@ export interface Cookie {
 	sameSite: 'no_restriction' | 'lax' | 'strict'
 	expirationDate?: number
 	storeId: string
+	/** Set only for a cookie in a partition: the top-level site it was set under, e.g. "https://example.com". */
+	partitionKey?: CookiePartitionKey
+	/** With first-party isolation on, the site the cookie was set under; '' otherwise. */
+	firstPartyDomain?: string
+}
+
+export interface CookiePartitionKey {
+	topLevelSite?: string
 }
 
 export interface CookieSetDetails {
@@ -121,10 +129,13 @@ export interface CookieSetDetails {
 	sameSite?: 'no_restriction' | 'lax' | 'strict'
 	expirationDate?: number
 	storeId: string
+	partitionKey?: CookiePartitionKey
+	firstPartyDomain?: string
 }
 
 export interface CookiesApi {
-	getAll(details: { storeId: string }): Promise<Cookie[]>
+	/** firstPartyDomain: null reads every first-party domain; partitionKey: {} adds every partition. */
+	getAll(details: { storeId: string; firstPartyDomain?: string | null; partitionKey?: CookiePartitionKey }): Promise<Cookie[]>
 	set(details: CookieSetDetails): Promise<Cookie | null>
 	remove(details: { url: string; name: string; storeId: string }): Promise<void>
 }

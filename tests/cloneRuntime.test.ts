@@ -94,11 +94,13 @@ describe('CloneRuntimeImpl.cloneToContainer', () => {
 		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([sourceCookie])
 	})
 
-	it('reads cookies via cookies.getAll scoped to the source cookieStoreId', async () => {
+	// firstPartyDomain: null is required when first-party isolation is on (the call throws
+	// without it) and reads every first-party domain; partitionKey: {} adds partitioned cookies.
+	it('reads every cookie jar of the source cookieStoreId: all first-party domains and partitions', async () => {
 		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
 		await runtime.cloneToContainer(sourceTab, 'firefox-container-2')
 
-		expect(browserApi.cookies.getAll).toHaveBeenCalledWith({ storeId: 'firefox-container-1' })
+		expect(browserApi.cookies.getAll).toHaveBeenCalledWith({ storeId: 'firefox-container-1', firstPartyDomain: null, partitionKey: {} })
 	})
 
 	it('re-sets each cookie verbatim into the target store', async () => {
@@ -241,6 +243,53 @@ describe('CloneRuntimeImpl.cloneToContainer', () => {
 		expect(copiedNames).toEqual(['bbc'])
 	})
 
+	// A partitioned cookie belongs to the top-level site it was set under, whatever
+	// its own domain: an embedded widget's login on example.com is part of
+	// example.com's session, and example.com's own cookie inside other.org's
+	// partition belongs to other.org.
+	it('copies cookies in the cloned site\'s partition, keeps the partition, and skips other partitions', async () => {
+		const cookiesInStore: Cookie[] = [
+			{ ...sourceCookie, name: 'widget', domain: '.widget.org', partitionKey: { topLevelSite: 'https://example.com' } },
+			{ ...sourceCookie, name: 'elsewhere', domain: '.example.com', partitionKey: { topLevelSite: 'https://other.org' } },
+		]
+		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue(cookiesInStore)
+
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer({ ...sourceTab, url: 'https://www.example.com/page' }, 'firefox-container-2')
+
+		const setCalls = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+		expect(setCalls).toEqual([expect.objectContaining({ name: 'widget', partitionKey: { topLevelSite: 'https://example.com' } })])
+	})
+
+	// With first-party isolation on, firstPartyDomain names the site a cookie
+	// belongs to, and cookies.set refuses a cookie without it.
+	it('under first-party isolation, copies cookies whose first-party domain is the cloned site, keeping it', async () => {
+		const cookiesInStore: Cookie[] = [
+			{ ...sourceCookie, name: 'own', firstPartyDomain: 'example.com' },
+			{ ...sourceCookie, name: 'widget', domain: '.widget.org', firstPartyDomain: 'example.com' },
+			{ ...sourceCookie, name: 'elsewhere', firstPartyDomain: 'other.org' },
+		]
+		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue(cookiesInStore)
+
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer({ ...sourceTab, url: 'https://www.example.com/page' }, 'firefox-container-2')
+
+		const setCalls = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+		expect(setCalls).toEqual([
+			expect.objectContaining({ name: 'own', firstPartyDomain: 'example.com' }),
+			expect.objectContaining({ name: 'widget', firstPartyDomain: 'example.com' }),
+		])
+	})
+
+	it('leaves partitionKey and firstPartyDomain out of cookies.set for an ordinary cookie', async () => {
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer(sourceTab, 'firefox-container-2')
+
+		const setCall = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+		expect(setCall).not.toHaveProperty('partitionKey')
+		expect(setCall).not.toHaveProperty('firstPartyDomain')
+	})
+
 	it('copies no cookies but still opens the clone when the source tab has no host (e.g. about:blank)', async () => {
 		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
 		await runtime.cloneToContainer({ ...sourceTab, url: 'about:blank' }, 'firefox-container-2')
@@ -303,7 +352,7 @@ describe('CloneRuntimeImpl.cloneToTemporary', () => {
 		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
 		await runtime.cloneToTemporary(sourceTab)
 
-		expect(browserApi.cookies.getAll).toHaveBeenCalledWith({ storeId: 'firefox-container-1' })
+		expect(browserApi.cookies.getAll).toHaveBeenCalledWith({ storeId: 'firefox-container-1', firstPartyDomain: null, partitionKey: {} })
 		expect(browserApi.cookies.set).toHaveBeenCalledWith(
 			expect.objectContaining({
 				name: 'session',

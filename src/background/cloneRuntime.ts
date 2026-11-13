@@ -1,6 +1,6 @@
 import type { BrowserApi, Cookie, CookieSetDetails, Tab } from '../models'
 import type { TcLayer } from './tcLayer'
-import { getBaseDomain, isOnSite } from './siteDomain'
+import { getBaseDomain, hostnameOf, isOnSite } from './siteDomain'
 
 export interface CloneRuntimeDeps {
 	readonly browserApi: BrowserApi
@@ -34,17 +34,28 @@ function cookieToSetDetails(cookie: Cookie, storeId: string): CookieSetDetails {
 	if (cookie.expirationDate !== undefined) {
 		details.expirationDate = cookie.expirationDate
 	}
+	// Keep the cookie in the same jar inside the target container. cookies.set
+	// refuses a cookie without firstPartyDomain while first-party isolation is on.
+	if (cookie.firstPartyDomain) {
+		details.firstPartyDomain = cookie.firstPartyDomain
+	}
+	if (cookie.partitionKey?.topLevelSite) {
+		details.partitionKey = { topLevelSite: cookie.partitionKey.topLevelSite }
+	}
 
 	return details
 }
 
-/** The URL's hostname, or '' when there is none (about:blank, file:, an unparseable URL). */
-function hostnameOf(url: string | undefined): string {
-	try {
-		return new URL(url ?? '').hostname
-	} catch {
-		return ''
-	}
+/**
+ * The host of the site whose session a cookie is part of. Under first-party
+ * isolation that is its firstPartyDomain; a partitioned cookie belongs to the
+ * top-level site of its partition (a widget's login inside example.com is
+ * part of example.com's session); any other cookie to its own domain.
+ */
+function cookieSiteHost(cookie: Cookie): string {
+	if (cookie.firstPartyDomain) return cookie.firstPartyDomain
+	if (cookie.partitionKey?.topLevelSite) return hostnameOf(cookie.partitionKey.topLevelSite)
+	return cookie.domain
 }
 
 export class CloneRuntimeImpl implements CloneRuntime {
@@ -87,8 +98,11 @@ export class CloneRuntimeImpl implements CloneRuntime {
 		if (hostname === '') return
 		const baseDomain = getBaseDomain(hostname)
 
-		const cookies = await browserApi.cookies.getAll({ storeId: sourceTab.cookieStoreId ?? '' })
-		for (const cookie of cookies.filter(c => isOnSite(c.domain, baseDomain))) {
+		// firstPartyDomain: null is required under first-party isolation (getAll throws
+		// without it) and reads every first-party domain; partitionKey: {} adds the
+		// partitioned cookies, which getAll otherwise leaves out.
+		const cookies = await browserApi.cookies.getAll({ storeId: sourceTab.cookieStoreId ?? '', firstPartyDomain: null, partitionKey: {} })
+		for (const cookie of cookies.filter(c => isOnSite(cookieSiteHost(c), baseDomain))) {
 			try {
 				await browserApi.cookies.set(cookieToSetDetails(cookie, targetCookieStoreId))
 			} catch (error) {
