@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { FirefoxSession, waitFor, type FirefoxSession as Session, type FirefoxSessionOptions, type FixturePage } from 'firefox-addon-live'
 import { TEMP_CONTAINERS_EXTENSION_IDS } from '../../src/constants'
 
-export const EXTENSION_ID = 'get-clone@get-clone'
+export const EXTENSION_ID = 'get-clone@mikenrafter'
 export const EXTENSION_SOURCE = resolve(import.meta.dirname, '../../src')
 /** Temporary Containers (stoically), the signed .xpi `nix develop` fetches. */
 export const TEMPORARY_CONTAINERS_ID = TEMP_CONTAINERS_EXTENSION_IDS[0]
