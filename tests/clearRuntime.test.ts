@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ClearRuntimeImpl, getBaseDomain } from '../src/background/clearRuntime'
+import { ClearRuntimeImpl } from '../src/background/clearRuntime'
+import { getBaseDomain } from '../src/background/siteDomain'
 import type { BrowserApi, Tab } from '../src/models'
 
 function makeBrowserApi(): BrowserApi {
@@ -43,7 +44,7 @@ function makeBrowserApi(): BrowserApi {
 }
 
 // ---------------------------------------------------------------------------
-// getBaseDomain — naive last-two-dot-labels heuristic
+// getBaseDomain — registrable domain per the Public Suffix List
 // ---------------------------------------------------------------------------
 
 describe('getBaseDomain', () => {
@@ -55,12 +56,42 @@ describe('getBaseDomain', () => {
 		expect(getBaseDomain('example.com')).toBe('example.com')
 	})
 
-	it('strips multiple subdomain labels down to the last two', () => {
+	it('strips multiple subdomain labels down to the registrable domain', () => {
 		expect(getBaseDomain('a.b.example.com')).toBe('example.com')
+	})
+
+	// The last two labels of these are a public suffix, not a site. Treating
+	// "co.uk" as the site would make Clear Site Data hit every *.co.uk tab.
+	it('keeps the label in front of a multi-label ICANN suffix (co.uk)', () => {
+		expect(getBaseDomain('www.bbc.co.uk')).toBe('bbc.co.uk')
+	})
+
+	it('keeps the label in front of a multi-label ICANN suffix (com.au)', () => {
+		expect(getBaseDomain('shop.example.com.au')).toBe('example.com.au')
+	})
+
+	// github.io is on the private section of the list: alice.github.io and
+	// bob.github.io are different owners, so they are different sites.
+	it('treats a private suffix (github.io) as a suffix, so each user page is its own site', () => {
+		expect(getBaseDomain('alice.github.io')).toBe('alice.github.io')
+		expect(getBaseDomain('docs.alice.github.io')).toBe('alice.github.io')
+	})
+
+	it('returns an IPv4 address unchanged (no labels to strip)', () => {
+		expect(getBaseDomain('192.168.1.10')).toBe('192.168.1.10')
+	})
+
+	it('returns an IPv6 address (URL hostname form) unchanged', () => {
+		expect(getBaseDomain('[::1]')).toBe('[::1]')
 	})
 
 	it('returns a single-label host as-is (nothing to strip)', () => {
 		expect(getBaseDomain('localhost')).toBe('localhost')
+		expect(getBaseDomain('intranet')).toBe('intranet')
+	})
+
+	it('returns a bare public suffix as-is rather than nothing', () => {
+		expect(getBaseDomain('co.uk')).toBe('co.uk')
 	})
 })
 
@@ -164,6 +195,43 @@ describe('ClearRuntimeImpl.clearDomain — matching tabs present', () => {
 		const [options] = browsingDataRemoveMock.mock.calls[0]! as [{ hostnames?: string[] }]
 		// container-2 only has tab 14 (example.com) matching -> exact hostname list is just ['example.com']
 		expect(options.hostnames).toEqual(['example.com'])
+	})
+})
+
+describe('ClearRuntimeImpl.clearDomain — sites under a multi-label public suffix', () => {
+	let browserApi: BrowserApi
+
+	const suffixTabsFixture: Tab[] = [
+		{ id: 20, url: 'https://www.bbc.co.uk/news', index: 0, cookieStoreId: 'firefox-container-1' }, // the site itself
+		{ id: 21, url: 'https://account.bbc.co.uk/', index: 1, cookieStoreId: 'firefox-container-1' }, // subdomain of the site
+		{ id: 22, url: 'https://www.gov.uk/', index: 2, cookieStoreId: 'firefox-container-1' }, // different .uk site
+		{ id: 23, url: 'https://www.theguardian.co.uk/', index: 3, cookieStoreId: 'firefox-container-1' }, // different site, same suffix
+		{ id: 30, url: 'https://alice.github.io/blog', index: 4, cookieStoreId: 'firefox-container-1' },
+		{ id: 31, url: 'https://bob.github.io/', index: 5, cookieStoreId: 'firefox-container-1' }, // different owner, same private suffix
+	]
+
+	beforeEach(() => {
+		browserApi = makeBrowserApi()
+		;(browserApi.tabs.query as ReturnType<typeof vi.fn>).mockResolvedValue(suffixTabsFixture)
+	})
+
+	it('clears only the co.uk site the tab is on, not every *.co.uk site in the container', async () => {
+		const runtime = new ClearRuntimeImpl({ browserApi })
+		await runtime.clearDomain(suffixTabsFixture[0]!)
+
+		const removedIds = (browserApi.tabs.remove as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+		expect(removedIds.slice().sort()).toEqual([20, 21])
+
+		const [options] = (browserApi.browsingData.remove as ReturnType<typeof vi.fn>).mock.calls[0]! as [{ hostnames?: string[] }]
+		expect(options.hostnames!.slice().sort()).toEqual(['account.bbc.co.uk', 'www.bbc.co.uk'])
+	})
+
+	it('clears only the github.io user site the tab is on, not other users\' github.io sites', async () => {
+		const runtime = new ClearRuntimeImpl({ browserApi })
+		await runtime.clearDomain(suffixTabsFixture[4]!)
+
+		const removedIds = (browserApi.tabs.remove as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+		expect(removedIds).toEqual([30])
 	})
 })
 

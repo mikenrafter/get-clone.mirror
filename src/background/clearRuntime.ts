@@ -1,15 +1,8 @@
 import type { BrowserApi, Tab } from '../models'
+import { getBaseDomain, isOnSite } from './siteDomain'
 
 export interface ClearRuntime {
 	clearDomain(tab: Tab): Promise<void>
-}
-
-export function getBaseDomain(hostname: string): string {
-	const labels = hostname.split('.')
-	if (labels.length <= 2) {
-		return hostname
-	}
-	return labels.slice(-2).join('.')
 }
 
 export interface ClearRuntimeDeps {
@@ -28,10 +21,7 @@ export class ClearRuntimeImpl implements ClearRuntime {
 			...(tab.cookieStoreId !== undefined ? { cookieStoreId: tab.cookieStoreId } : {}),
 		})
 
-		const matchedTabs = tabs.filter(t => {
-			const hostname = new URL(t.url ?? '').hostname
-			return hostname === baseDomain || hostname.endsWith(`.${baseDomain}`)
-		})
+		const matchedTabs = tabs.filter(t => isOnSite(new URL(t.url ?? '').hostname, baseDomain))
 
 		const distinctHostnames = Array.from(new Set(matchedTabs.map(t => new URL(t.url ?? '').hostname)))
 
