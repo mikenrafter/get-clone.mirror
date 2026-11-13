@@ -235,6 +235,23 @@ describe('ClearRuntimeImpl.clearDomain — sites under a multi-label public suff
 	})
 })
 
+// A tab with no host (file:, data:) has no site. Matching on the empty
+// hostname would close every other host-less tab in the container.
+describe('ClearRuntimeImpl.clearDomain — tab without a host', () => {
+	it('rejects without closing tabs or clearing data', async () => {
+		const browserApi = makeBrowserApi()
+		;(browserApi.tabs.query as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ id: 40, url: 'file:///home/me/a.html', index: 0, cookieStoreId: 'firefox-container-1' },
+			{ id: 41, url: 'data:text/html,hi', index: 1, cookieStoreId: 'firefox-container-1' },
+		])
+		const runtime = new ClearRuntimeImpl({ browserApi })
+
+		await expect(runtime.clearDomain({ id: 40, url: 'file:///home/me/a.html', index: 0, cookieStoreId: 'firefox-container-1' })).rejects.toThrow()
+		expect(browserApi.tabs.remove).not.toHaveBeenCalled()
+		expect(browserApi.browsingData.remove).not.toHaveBeenCalled()
+	})
+})
+
 describe('ClearRuntimeImpl.clearDomain — no matching tabs (fallback)', () => {
 	let browserApi: BrowserApi
 

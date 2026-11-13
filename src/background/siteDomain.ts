@@ -16,3 +16,12 @@ export function isOnSite(hostname: string, baseDomain: string): boolean {
 	const host = hostname.replace(/^\./, '')
 	return host === baseDomain || host.endsWith(`.${baseDomain}`)
 }
+
+/** The URL's hostname, or '' when there is none (about:blank, file:, data:, an unparseable URL). */
+export function hostnameOf(url: string | undefined): string {
+	try {
+		return new URL(url ?? '').hostname
+	} catch {
+		return ''
+	}
+}
