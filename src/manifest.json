@@ -3,6 +3,8 @@
   "name": "Get Clone",
   "version": "0.1.0",
   "description": "Clone a tab's session into another container, permanent or temporary, without touching the source tab.",
+  "author": "Mikenrafter",
+  "homepage_url": "https://gitlab.com/mikenrafter/get-clone",
   "icons": {
     "16": "icons/get-clone.svg",
     "32": "icons/get-clone.svg",
@@ -23,7 +25,6 @@
   "permissions": [
     "tabs",
     "menus",
-    "contextMenus",
     "contextualIdentities",
     "cookies",
     "management",
