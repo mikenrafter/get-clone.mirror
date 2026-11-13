@@ -178,7 +178,7 @@ describe('CloneRuntimeImpl.cloneToContainer', () => {
 		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([hostOnlyCookie])
 
 		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
-		await runtime.cloneToContainer(sourceTab, 'firefox-container-2')
+		await runtime.cloneToContainer({ ...sourceTab, url: 'http://localhost/' }, 'firefox-container-2')
 
 		const setCall = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls[0]![0]
 		expect(setCall.domain).toBeUndefined()
@@ -204,6 +204,48 @@ describe('CloneRuntimeImpl.cloneToContainer', () => {
 		await runtime.cloneToContainer(sourceTab, 'firefox-container-2')
 
 		expect(browserApi.cookies.set).toHaveBeenCalledTimes(2)
+		expect(browserApi.tabs.create).toHaveBeenCalledTimes(1)
+	})
+
+	// Cloning carries the session of the cloned site only. Copying the whole
+	// source container would leak every other site's login into the target.
+	it("copies only the cloned site's cookies (its registrable domain and subdomains), not the rest of the container", async () => {
+		const cookiesInStore: Cookie[] = [
+			sourceCookie, // example.com, domain cookie
+			{ ...sourceCookie, name: 'dotted', domain: '.example.com' }, // leading-dot form Firefox reports for domain cookies
+			{ ...sourceCookie, name: 'sub', domain: 'accounts.example.com', hostOnly: true }, // subdomain of the site
+			{ ...sourceCookie, name: 'other-site', domain: '.other.org' },
+			{ ...sourceCookie, name: 'look-alike', domain: 'evil-example.com', hostOnly: true }, // not a subdomain
+			{ ...sourceCookie, name: 'suffix-sibling', domain: '.example.com.au' }, // different site with the same prefix
+		]
+		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue(cookiesInStore)
+
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer({ ...sourceTab, url: 'https://www.example.com/page' }, 'firefox-container-2')
+
+		const copiedNames = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0].name)
+		expect(copiedNames.slice().sort()).toEqual(['dotted', 'session', 'sub'])
+	})
+
+	it('scopes cookies to the registrable domain under a multi-label public suffix (co.uk), not to the suffix', async () => {
+		const cookiesInStore: Cookie[] = [
+			{ ...sourceCookie, name: 'bbc', domain: '.bbc.co.uk' },
+			{ ...sourceCookie, name: 'guardian', domain: '.theguardian.co.uk' },
+		]
+		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue(cookiesInStore)
+
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer({ ...sourceTab, url: 'https://www.bbc.co.uk/news' }, 'firefox-container-2')
+
+		const copiedNames = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0].name)
+		expect(copiedNames).toEqual(['bbc'])
+	})
+
+	it('copies no cookies but still opens the clone when the source tab has no host (e.g. about:blank)', async () => {
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToContainer({ ...sourceTab, url: 'about:blank' }, 'firefox-container-2')
+
+		expect(browserApi.cookies.set).not.toHaveBeenCalled()
 		expect(browserApi.tabs.create).toHaveBeenCalledTimes(1)
 	})
 
@@ -276,6 +318,19 @@ describe('CloneRuntimeImpl.cloneToTemporary', () => {
 			}),
 		)
 		expect(callOrder).toEqual(['createTempContainer', 'cookies.getAll', 'cookies.set'])
+	})
+
+	it("copies only the cloned site's cookies into the temp container", async () => {
+		;(browserApi.cookies.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([
+			sourceCookie,
+			{ ...sourceCookie, name: 'other-site', domain: '.other.org' },
+		])
+
+		const runtime = new CloneRuntimeImpl({ browserApi, tcLayer })
+		await runtime.cloneToTemporary(sourceTab)
+
+		const copiedNames = (browserApi.cookies.set as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0].name)
+		expect(copiedNames).toEqual(['session'])
 	})
 
 	it('discards the source tab once the new temp container tab finishes loading', async () => {

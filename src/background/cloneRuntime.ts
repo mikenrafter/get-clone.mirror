@@ -1,5 +1,6 @@
 import type { BrowserApi, Cookie, CookieSetDetails, Tab } from '../models'
 import type { TcLayer } from './tcLayer'
+import { getBaseDomain, isOnSite } from './siteDomain'
 
 export interface CloneRuntimeDeps {
 	readonly browserApi: BrowserApi
@@ -37,6 +38,15 @@ function cookieToSetDetails(cookie: Cookie, storeId: string): CookieSetDetails {
 	return details
 }
 
+/** The URL's hostname, or '' when there is none (about:blank, file:, an unparseable URL). */
+function hostnameOf(url: string | undefined): string {
+	try {
+		return new URL(url ?? '').hostname
+	} catch {
+		return ''
+	}
+}
+
 export class CloneRuntimeImpl implements CloneRuntime {
 	constructor(private readonly deps: CloneRuntimeDeps) {}
 
@@ -70,8 +80,15 @@ export class CloneRuntimeImpl implements CloneRuntime {
 	private async copyCookies(sourceTab: Tab, targetCookieStoreId: string): Promise<void> {
 		const { browserApi } = this.deps
 
+		// Only the cloned site's session goes along: its registrable domain and every
+		// subdomain, so a login on accounts.example.com still works on www.example.com.
+		// Copying the whole store would hand every other site's login to the target too.
+		const hostname = hostnameOf(sourceTab.url)
+		if (hostname === '') return
+		const baseDomain = getBaseDomain(hostname)
+
 		const cookies = await browserApi.cookies.getAll({ storeId: sourceTab.cookieStoreId ?? '' })
-		for (const cookie of cookies) {
+		for (const cookie of cookies.filter(c => isOnSite(c.domain, baseDomain))) {
 			try {
 				await browserApi.cookies.set(cookieToSetDetails(cookie, targetCookieStoreId))
 			} catch (error) {
